@@ -165,6 +165,7 @@ def build_raw_message(
     to_email: str,
     subject: str,
     body: str,
+    html_body: str,
     signature_html: str,
     attachments: List[tuple],
 ) -> str:
@@ -181,13 +182,21 @@ def build_raw_message(
 
     msg.set_content(body)
 
-    if signature_html:
-        escaped_body = html.escape(body).replace("\r\n", "\n").replace("\n", "<br>\n")
-        html_content = (
-            f"<div>{escaped_body}</div>"
-            f'<div style="margin-top: 16px;">{signature_html}</div>'
+    if html_body.strip() or signature_html:
+        body_section = (
+            html_body.strip()
+            if html_body.strip()
+            else html.escape(body).replace("\r\n", "\n").replace("\n", "<br>\n")
         )
-        msg.add_alternative(html_content, subtype="html")
+        sig_section = (
+            f'<div style="margin-top: 16px;">{signature_html}</div>'
+            if signature_html
+            else ""
+        )
+        msg.add_alternative(
+            f'<div style="line-height: 1.55;">{body_section}</div>{sig_section}',
+            subtype="html",
+        )
 
     for filename, content_type, data in attachments:
         if "/" in content_type:
@@ -206,6 +215,7 @@ def send_gmail_api_email(
     to_email: str,
     subject: str,
     body: str,
+    html_body: str,
     attachments: List[tuple],
 ) -> dict:
     connected_email, access_token = get_valid_access_token()
@@ -225,6 +235,7 @@ def send_gmail_api_email(
         to_email=to_email,
         subject=subject,
         body=body,
+        html_body=html_body,
         signature_html=signature_html,
         attachments=attachments,
     )
@@ -422,6 +433,7 @@ async def send_email(
     toEmail: str = Form(...),
     subject: str = Form(...),
     body: str = Form(...),
+    htmlBody: str = Form(""),
     attachments: Optional[List[UploadFile]] = File(default=None),
 ):
     to_clean = toEmail.strip()
@@ -468,6 +480,7 @@ async def send_email(
             to_email=to_clean,
             subject=subject_clean,
             body=body,
+            html_body=htmlBody,
             attachments=parsed_attachments,
         )
         return {"success": True, "id": result.get("id")}
