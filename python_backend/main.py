@@ -23,15 +23,15 @@ load_dotenv()
 
 app = FastAPI(title="BulkEmail Python API (Gmail OAuth)")
 
-origins = [
-    origin.strip()
-    for origin in os.getenv("CLIENT_ORIGIN", "http://localhost:3000").split(",")
-    if origin.strip()
-]
+raw_origins = os.getenv(
+    "CLIENT_ORIGIN",
+    "https://cth-bulk-email.web.app,http://localhost:3000",
+)
+allowed_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -49,7 +49,7 @@ GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 GMAIL_SENDAS_URL = "https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs"
 
 API_PORT = int(os.getenv("API_PORT", os.getenv("PORT", "8000")))
-API_ORIGIN = os.getenv("API_ORIGIN", f"http://localhost:{API_PORT}").rstrip("/")
+API_ORIGIN = os.getenv("API_ORIGIN", f"http://localhost:{API_PORT}").strip().rstrip("/")
 REDIRECT_URI = f"{API_ORIGIN}/oauth/callback"
 
 TOKEN_STORE_PATH = Path(
@@ -82,7 +82,10 @@ def get_oauth_client() -> dict:
     store = load_store()
     client = store.get("client")
     if client and client.get("client_id") and client.get("client_secret"):
-        return client
+        return {
+            "client_id": str(client["client_id"]).strip(),
+            "client_secret": str(client["client_secret"]).strip(),
+        }
 
     env_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     env_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
@@ -124,7 +127,10 @@ def get_valid_access_token() -> tuple[str, str]:
                 f"Token refresh failed ({resp.status_code}): {resp.text.strip()}"
             )
         refreshed = resp.json()
+        old_refresh = tokens.get("refresh_token")
         tokens.update(refreshed)
+        if not tokens.get("refresh_token") and old_refresh:
+            tokens["refresh_token"] = old_refresh
         tokens["expires"] = time.time() + int(refreshed.get("expires_in", 3600))
         account["tokens"] = tokens
         store["account"] = account
@@ -352,7 +358,7 @@ def oauth_start():
 @app.get("/oauth/callback", response_class=HTMLResponse)
 def oauth_callback(state: str = "", code: str = "", error: str = ""):
     if error:
-        return HTMLResponse(f"<h3>OAuth Error</h3><p>{error}</p>", status_code=400)
+        return HTMLResponse(f"<h3>OAuth Error</h3><p>{html.escape(error)}</p>", status_code=400)
 
     flow = PENDING_FLOWS.pop(state, None)
     if not flow or flow[0] < time.time() or not code:
@@ -376,6 +382,10 @@ def oauth_callback(state: str = "", code: str = "", error: str = ""):
         )
         token_resp.raise_for_status()
         tokens = token_resp.json()
+        existing_account = load_store().get("account") or {}
+        existing_tokens = existing_account.get("tokens") or {}
+        if not tokens.get("refresh_token") and existing_tokens.get("refresh_token"):
+            tokens["refresh_token"] = existing_tokens["refresh_token"]
         tokens["expires"] = time.time() + int(tokens.get("expires_in", 3600))
 
         userinfo_resp = httpx.get(
@@ -393,14 +403,15 @@ def oauth_callback(state: str = "", code: str = "", error: str = ""):
         store["account"] = {"email": email, "tokens": tokens}
         save_store(store)
 
+        safe_email = html.escape(email)
         return HTMLResponse(
-            f"<h3>Gmail Connected</h3><p>Authenticated as <strong>{email}</strong>. "
+            f"<h3>Gmail Connected</h3><p>Authenticated as <strong>{safe_email}</strong>. "
             f"You can close this tab and return to your app.</p>"
         )
     except Exception as exc:
         traceback.print_exc()
         return HTMLResponse(
-            f"<h3>OAuth Exchange Failed</h3><p>{exc}</p>", status_code=500
+            f"<h3>OAuth Exchange Failed</h3><p>{html.escape(str(exc))}</p>", status_code=500
         )
 
 
