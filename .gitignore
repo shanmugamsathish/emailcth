@@ -1,0 +1,10 @@
+﻿
+# Python & Backend secrets
+python_backend/.venv/
+.venv/
+__pycache__/
+*.py[cod]
+.env
+oauth_state.json
+python_backend/.env
+python_backend/oauth_state.json
